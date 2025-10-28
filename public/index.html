@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>Chatbot HR — Mỹ Tiên (Giọng Việt rõ, tự nhiên)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root{--primary:#f06b9a;--card-bg:#fff;--muted:#666;}
+  html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;}
+  body{background:linear-gradient(180deg,#f4f6f8 0%,#eef2f6 100%);display:flex;align-items:center;justify-content:center;padding:28px}
+  .card{width:420px;max-width:96%;background:var(--card-bg);border-radius:14px;box-shadow:0 12px 40px rgba(14,18,30,0.08);padding:18px;text-align:center}
+  h1{margin:6px 0 0;color:var(--primary);font-size:20px}
+  p.lead{margin:6px 0 12px;color:var(--muted);font-size:14px}
+  .avatar-frame{width:300px;height:300px;border-radius:18px;overflow:hidden;margin:12px auto;position:relative;background-size:cover;background-position:center;transition:transform 0.25s ease}
+  .avatar-frame.with-img{background-image:url('office_bg.jpg')}
+  .avatar-frame.fallback{background:linear-gradient(135deg,#fbfbfc,#f2f4f7)}
+  .avatar-frame::after{content:'';position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,0.12),rgba(255,255,255,0.02));pointer-events:none}
+  .avatar-wrapper{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;z-index:2}
+  .avatar{width:92%;height:92%;object-fit:cover;border-radius:10px;transition:transform 0.12s ease,filter 0.12s ease}
+  .eyes::before,.eyes::after{content:"";position:absolute;top:44%;width:22%;height:6%;background:rgba(0,0,0,0.6);border-radius:50%;opacity:0;transition:opacity 0.12s ease;pointer-events:none}
+  .eyes::before{left:30%}.eyes::after{right:30%}
+  .avatar-wrapper.blink .eyes::before,.avatar-wrapper.blink .eyes::after{opacity:1}
+  .avatar-wrapper.smile .avatar{transform:scale(1.02) translateY(-3px);filter:brightness(1.05)}
+  .nameplate{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,0.65);color:#fff;padding:6px 12px;border-radius:999px;font-weight:600;font-size:15px;z-index:3;box-shadow:0 6px 18px rgba(0,0,0,0.18)}
+  .controls{display:flex;gap:8px;justify-content:center;margin-top:10px}
+  button{background:var(--primary);color:#fff;border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
+  button[disabled]{opacity:0.6;cursor:not-allowed}
+  .controls .secondary{background:#7a8a98;padding:10px 12px}
+  .status{margin-top:10px;color:var(--muted);font-size:13px}
+  .log{margin-top:12px;text-align:left;background:#fafafa;border-radius:8px;padding:10px;max-height:170px;overflow:auto;font-size:14px}
+  .log div{margin-bottom:8px}.log strong{color:#222;margin-right:6px}
+  @media(max-width:440px){.avatar-frame{width:240px;height:240px}.nameplate{font-size:13px;padding:5px 10px}}
+</style>
+</head>
+<body>
+<div class="card" role="main">
+  <h1>Chatbot HR — Mỹ Tiên 💼</h1>
+  <p class="lead">Phụ trách nhân sự — trò chuyện bằng giọng nói</p>
+
+  <div id="avatarFrame" class="avatar-frame with-img parallax">
+    <div class="avatar-wrapper" id="avatarWrap">
+      <img id="avatar" class="avatar" src="avatar_hr.png" alt="Mỹ Tiên" />
+      <div class="eyes"></div>
+      <div class="nameplate">Mỹ Tiên — Nhân sự</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="startBtn">🎙️ Bắt đầu</button>
+    <button id="stopBtn" disabled class="secondary">⏹ Dừng</button>
+    <button id="restartBtn" class="secondary">🔁 Bắt đầu lại</button>
+  </div>
+
+  <div class="status" id="statusText">Chờ bạn bắt đầu...</div>
+  <div class="log" id="chatLog"></div>
+</div>
+
+<script>
+/* === STATE === */
+const QUESTIONS=[
+  "Chào bạn, hôm nay bạn thế nào?",
+  "Mình thấy bạn hay đến họp hơi trễ vài phút. Bạn nghĩ sao về điều này?",
+  "Tôi đã giúp cập nhật phần báo cáo của bạn rồi.",
+  "Cảm ơn bạn vì cuộc trao đổi hôm nay."
+];
+let current=0,isRunning=false,waitingForGoodbye=false,recognition=null;
+const statusEl=document.getElementById("statusText");
+const chatLog=document.getElementById("chatLog");
+const avatarWrap=document.getElementById("avatarWrap");
+const avatarFrame=document.getElementById("avatarFrame");
+
+function appendLog(who,text){
+  const d=document.createElement("div");
+  d.innerHTML=`<strong>${who}:</strong> ${text}`;
+  chatLog.appendChild(d);
+  chatLog.scrollTop=chatLog.scrollHeight;
+}
+function setStatus(t){statusEl.textContent=t;}
+
+/* === PLAY AUDIO === */
+function playAudioBlob(blob){
+  return new Promise((resolve,reject)=>{
+    try{
+      const url=URL.createObjectURL(blob);
+      const audio=new Audio(url);
+      audio.volume=1.2; // 🔊 tăng âm lượng 20%
+      audio.playbackRate=1.0;
+      audio.onended=()=>{URL.revokeObjectURL(url);resolve();};
+      audio.onerror=(e)=>{URL.revokeObjectURL(url);reject(e);};
+      audio.play().catch(err=>{URL.revokeObjectURL(url);reject(err);});
+    }catch(e){reject(e);}
+  });
+}
+
+/* === TTS FPT === */
+async function speakServer(text){
+  try{
+    const r=await fetch("/api/tts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});
+    if(r.status===200){const blob=await r.blob();await playAudioBlob(blob);return;}
+    if(r.status===202){const j=await r.json();const url=j.asyncUrl||j.message||j.async;if(!url)throw new Error("No asyncUrl");setStatus("Đang chuẩn bị âm thanh...");const blob=await fetchAudioFromUrl(url,10,900);await playAudioBlob(blob);return;}
+    throw new Error("TTS server lỗi");
+  }catch(e){console.error("TTS lỗi",e);await speakFallback(text);}
+}
+async function fetchAudioFromUrl(url,attempts=8,delay=900){
+  for(let i=0;i<attempts;i++){
+    try{const r=await fetch(url);if(r.ok)return await r.blob();}catch{}
+    await new Promise(r=>setTimeout(r,delay*(i+1)));
+  }
+  throw new Error("Audio chưa sẵn sàng");
+}
+function speakFallback(text){
+  return new Promise(res=>{
+    if(!("speechSynthesis"in window)){res();return;}
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang="vi-VN";speechSynthesis.speak(u);u.onend=res;
+  });
+}
+
+/* === GPT CHAT === */
+async function getGPTReply(msg){
+  try{
+    const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:msg,contextIndex:current})});
+    const j=await r.json();return j.reply||"Cảm ơn bạn!";
+  }catch{return"Xin lỗi, có lỗi kết nối.";}
+}
+
+/* === AVATAR === */
+function startAutoBlink(){
+  setInterval(()=>{avatarWrap.classList.add("blink");setTimeout(()=>avatarWrap.classList.remove("blink"),160);},3800+Math.random()*1400);
+}
+async function playSpeakingAnimation(){
+  avatarWrap.classList.add("smile");
+  avatarFrame.style.transform="translateY(-4px) scale(1.01)";
+  setTimeout(()=>{avatarWrap.classList.remove("smile");avatarFrame.style.transform="";},1400);
+}
+
+/* === SPEECH RECOGNITION === */
+function initRecognition(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){alert("Trình duyệt không hỗ trợ nhận dạng giọng nói.");return null;}
+  const r=new SR();r.lang="vi-VN";r.interimResults=false;r.maxAlternatives=1;
+  r.onstart=()=>setStatus("🎤 Đang nghe...");
+  r.onend=()=>setStatus("⏳ Đang xử lý...");
+  r.onerror=()=>setStatus("Không nghe rõ, thử lại nhé!");
+  r.onresult=async e=>{
+    const userText=e.results[0][0].transcript;
+    appendLog("Bạn",userText);setStatus("🧠 Đang suy nghĩ...");
+    if(waitingForGoodbye){
+      const bye=pickGoodbye();appendLog("Mỹ Tiên",bye);
+      await playSpeakingAnimation();await speakServer(bye);
+      isRunning=false;waitingForGoodbye=false;setStatus("Kết thúc.");return;
+    }
+    const reply=await getGPTReply(userText);
+    appendLog("Mỹ Tiên",reply);
+    await playSpeakingAnimation();await speakServer(reply);
+    current++;
+    if(current<QUESTIONS.length){await speakServer(QUESTIONS[current]);r.start();}
+    else{await speakServer(QUESTIONS[QUESTIONS.length-1]);waitingForGoodbye=true;r.start();}
+  };
+  return r;
+}
+function pickGoodbye(){
+  const arr=["Rất vui được trao đổi cùng bạn. Hẹn gặp lại nhé!","Cảm ơn bạn, chúc bạn một ngày tốt lành!","Rất vui được nói chuyện cùng bạn hôm nay!"];
+  return arr[Math.floor(Math.random()*arr.length)];
+}
+
+/* === CONTROL === */
+document.getElementById("startBtn").onclick=async()=>{
+  if(isRunning)return;isRunning=true;current=0;waitingForGoodbye=false;chatLog.innerHTML="";
+  recognition=initRecognition();
+  appendLog("Mỹ Tiên","Xin chào, tôi là Mỹ Tiên, phụ trách nhân sự. Rất vui được gặp bạn hôm nay!");
+  await playSpeakingAnimation();await speakServer("Xin chào, tôi là Mỹ Tiên, phụ trách nhân sự. Rất vui được gặp bạn hôm nay!");
+  await speakServer(QUESTIONS[current]);
+  recognition.start();document.getElementById("stopBtn").disabled=false;
+};
+document.getElementById("stopBtn").onclick=()=>{if(recognition)recognition.stop();isRunning=false;setStatus("Đã dừng.");document.getElementById("stopBtn").disabled=true;};
+document.getElementById("restartBtn").onclick=()=>{if(recognition)recognition.abort();isRunning=false;setTimeout(()=>document.getElementById("startBtn").click(),200);}
+startAutoBlink();
+</script>
+</body>
+</html>
